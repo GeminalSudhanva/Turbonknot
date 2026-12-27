@@ -251,9 +251,9 @@ export async function POST(request: NextRequest) {
       "Neon booking insert"
     );
 
-    // Invalidate cached month availability & offload email notification
+    // Invalidate cached month availability & send email notification before returning
     await cacheDel(`availability:${eventDate.slice(0, 7)}`);
-    enqueueOrderNotificationEmail(
+    const emailSent = await enqueueOrderNotificationEmail(
       {
         bookingRef,
         fullName,
@@ -274,7 +274,7 @@ export async function POST(request: NextRequest) {
     const responsePayload = {
       bookingRef,
       persisted: true,
-      emailQueued: true,
+      emailSent,
       rentalTotal: pkg.price,
       depositAmount: pkg.deposit,
     };

@@ -147,43 +147,51 @@ export async function sendOrderNotificationEmail(
 }
 
 /**
- * Offload email delivery to a background job queue (Upstash QStash if configured,
- * or non-blocking async dispatch with circuit breaker) so API responses stay fast.
+ * Dispatch order notification email via Upstash QStash (when configured)
+ * or await the circuit-breaker-protected SMTP/Resend call so serverless
+ * runtimes (Netlify/Vercel) do not freeze before delivery completes.
  */
-export function enqueueOrderNotificationEmail(
+export async function enqueueOrderNotificationEmail(
   order: OrderEmailPayload,
   requestId: string
-): void {
+): Promise<boolean> {
   const qstashToken = process.env.QSTASH_TOKEN?.trim();
   const qstashTarget = process.env.QSTASH_EMAIL_WEBHOOK_URL?.trim();
 
   if (qstashToken && qstashTarget) {
-    fetch(`https://qstash.upstash.io/v2/publish/${encodeURIComponent(qstashTarget)}`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${qstashToken}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(order),
-      signal: AbortSignal.timeout(3000),
-    }).catch((err) => {
+    try {
+      await fetch(
+        `https://qstash.upstash.io/v2/publish/${encodeURIComponent(qstashTarget)}`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${qstashToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(order),
+          signal: AbortSignal.timeout(3000),
+        }
+      );
+      return true;
+    } catch (err) {
       logStructured("warn", {
         requestId,
         event: "qstash_enqueue_failed",
         error: err instanceof Error ? err.message : String(err),
       });
-    });
-    return;
+      return false;
+    }
   }
 
-  queueMicrotask(() => {
-    sendOrderNotificationEmail(order).catch((err) => {
-      logStructured("warn", {
-        requestId,
-        event: "background_email_failed",
-        circuitState: emailCircuitBreaker.getState(),
-        error: err instanceof Error ? err.message : String(err),
-      });
+  try {
+    return await sendOrderNotificationEmail(order);
+  } catch (err) {
+    logStructured("warn", {
+      requestId,
+      event: "email_delivery_failed",
+      circuitState: emailCircuitBreaker.getState(),
+      error: err instanceof Error ? err.message : String(err),
     });
-  });
+    return false;
+  }
 }
