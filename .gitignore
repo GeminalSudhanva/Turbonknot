@@ -40,8 +40,9 @@ Thumbs.db
 *.log
 .turbo/
 
-# vercel
+# vercel & netlify
 .vercel
+.netlify
 
 # typescript
 *.tsbuildinfo
